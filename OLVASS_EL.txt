@@ -1,0 +1,2 @@
+V1.6 PWA – V1.5 aláírás-forgatással és nagy aláírófelülettel.
+A ZIP tartalmát HTTPS statikus tárhely gyökérkönyvtárába kell feltölteni. iPhone: Safari, Megosztás, Főképernyőhöz adás. Android: Chrome, Telepítés. Első PDF importhoz internet kell; offline PDF csak sikeres gyorsítótárazás után lehetséges, nem garantált. A PDF modulok CDN-ről érkeznek. PDF export, forgatás és offline működés mobilon még tesztelendő.
