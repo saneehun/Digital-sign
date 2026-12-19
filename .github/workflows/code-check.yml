@@ -1,0 +1,57 @@
+name: Digital Sign code check
+on:
+  push:
+    branches: [develop, staging]
+  pull_request:
+    branches: [main, staging]
+permissions:
+  contents: read
+jobs:
+  static-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Validate application files and JavaScript syntax
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess, tempfile
+          from html.parser import HTMLParser
+          root = pathlib.Path.cwd()
+          for name in ('index.html', 'manifest.webmanifest', 'sw.js', 'icon-192.png', 'icon-512.png'):
+              assert (root / name).is_file() and (root / name).stat().st_size > 0, name
+          manifest = json.loads((root / 'manifest.webmanifest').read_text(encoding='utf-8'))
+          for key in ('name', 'start_url', 'scope', 'display', 'icons'):
+              assert key in manifest, key
+          for icon in manifest['icons']:
+              assert (root / icon['src']).is_file(), icon['src']
+          class Scripts(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.active = False
+                  self.parts = []
+                  self.scripts = []
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  if tag == 'script' and 'src' not in a and a.get('type', '') in ('', 'module', 'text/javascript', 'application/javascript'):
+                      self.active = True
+                      self.parts = []
+                      self.module = a.get('type') == 'module'
+              def handle_data(self, data):
+                  if self.active:
+                      self.parts.append(data)
+              def handle_endtag(self, tag):
+                  if tag == 'script' and self.active:
+                      self.scripts.append((''.join(self.parts), self.module))
+                      self.active = False
+          parser = Scripts()
+          parser.feed((root / 'index.html').read_text(encoding='utf-8'))
+          assert parser.scripts, 'No inline JavaScript found'
+          with tempfile.TemporaryDirectory() as tmp:
+              for i, (source, module) in enumerate(parser.scripts):
+                  p = pathlib.Path(tmp) / (str(i) + ('.mjs' if module else '.js'))
+                  p.write_text(source, encoding='utf-8')
+                  subprocess.run(['node', '--check', str(p)], check=True)
+          subprocess.run(['node', '--check', 'sw.js'], check=True)
+          print('PASS: required files, manifest, icon references and JavaScript syntax')
+          PY
