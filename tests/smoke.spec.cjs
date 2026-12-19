@@ -87,3 +87,60 @@ test('DS-SMOKE-07 draw, place, rotate, export and undo', async ({ page }) => {
   await page.locator('#undo').click();
   await expect(page.locator('#undo')).toBeDisabled();
 });
+
+async function preparePDF(page) {
+  await addImages(page);
+  await page.locator('#addCheck').click();
+  await page.locator('#doc').click();
+  await page.locator('#toSave').click();
+  await page.locator('#export').click();
+  await expect(page.locator('#savePDF')).toBeEnabled();
+}
+
+test('DS-IOS-01 supported file share receives prepared PDF', async ({ page }) => {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'platform', { configurable: true, value: 'iPhone' });
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'iPhone test' });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: d => d.files?.[0]?.type === 'application/pdf' });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async d => { window.sharedPDF = { name: d.files[0].name, size: d.files[0].size, type: d.files[0].type }; } });
+  });
+  await preparePDF(page);
+  await page.locator('#savePDF').click();
+  const result = await page.evaluate(() => window.sharedPDF);
+  expect(result.type).toBe('application/pdf');
+  expect(result.size).toBeGreaterThan(100);
+  expect(result.name).toMatch(/\.pdf$/);
+  await expect(page.locator('#pdfDownloadLink')).not.toHaveAttribute('target', '_blank');
+});
+
+test('DS-IOS-02 unsupported share falls back to download', async ({ page }) => {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'iPhone test' });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => false });
+  });
+  await preparePDF(page);
+  const event = page.waitForEvent('download');
+  await page.locator('#savePDF').click();
+  const download = await event;
+  expect(download.suggestedFilename()).toMatch(/\.pdf$/);
+  await page.locator('#dataPDF').click();
+  await expect(page.locator('#alternatePDFLink')).toHaveAttribute('href', /^data:application\/pdf;base64,/);
+  await expect(page.locator('#alternatePDFLink')).not.toHaveAttribute('target', '_blank');
+  await page.locator('#dataPDF').click();
+  await expect(page.locator('#alternatePDFLink')).toHaveCount(1);
+});
+
+test('DS-IOS-03 cancelled share preserves downloadable PDF', async ({ page }) => {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'iPhone test' });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async () => { throw new DOMException('Cancelled', 'AbortError'); } });
+  });
+  await preparePDF(page);
+  await page.locator('#savePDF').click();
+  await expect(page.locator('#savePDF')).toBeEnabled();
+  await expect(page.locator('#pdfDownloadLink')).toHaveAttribute('href', /^blob:/);
+  await page.locator('#name').fill('new-name');
+  await expect(page.locator('#savePDF')).toBeDisabled();
+  await expect(page.locator('#pdfDownloadLink')).toHaveCount(0);
+});
