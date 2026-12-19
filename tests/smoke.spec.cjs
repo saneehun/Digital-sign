@@ -1,0 +1,89 @@
+const { test, expect } = require('@playwright/test');
+
+test.use({ browserName: 'chromium', viewport: { width: 390, height: 844 }, locale: 'hu-HU' });
+test.beforeEach(async ({ page }) => {
+  await page.goto('http://127.0.0.1:8000/index.html');
+  await expect(page.locator('#language')).toHaveValue('hu');
+});
+
+async function addImages(page, count = 1) {
+  const base64 = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 480; c.height = 640;
+    const x = c.getContext('2d');
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, 480, 640);
+    x.fillStyle = '#222222'; x.fillRect(40, 50, 350, 8);
+    return c.toDataURL('image/png').split(',')[1];
+  });
+  await page.locator('#files').setInputFiles(Array.from({ length: count }, (_, i) => ({
+    name: 'synthetic-' + i + '.png', mimeType: 'image/png', buffer: Buffer.from(base64, 'base64')
+  })));
+  await expect(page.locator('#forward')).toBeEnabled();
+  await expect(page.locator('#thumbs button')).toHaveCount(count);
+  await page.locator('#forward').click();
+  await expect(page.locator('#doc')).toBeVisible();
+}
+
+test('DS-SMOKE-01 startup and empty document guards', async ({ page }) => {
+  await expect(page.locator('#scanStep')).toBeVisible();
+  await expect(page.locator('#forward')).toBeDisabled();
+  await expect(page.locator('[data-step="1"]')).toBeDisabled();
+  await expect(page.locator('[data-step="2"]')).toBeDisabled();
+});
+
+for (const [lang, heading] of [
+  ['hu', 'Digitális aláíró'], ['en', 'Document signer'],
+  ['de', 'Dokumentensignatur'], ['sl', 'Podpisovanje dokumentov']
+]) {
+  test('DS-SMOKE-LANG-' + lang + ' translation and persistence', async ({ page }) => {
+    await page.locator('#language').selectOption('en');
+    await page.locator('#language').selectOption(lang);
+    await expect(page.locator('h1')).toContainText(heading);
+    await expect(page.locator('html')).toHaveAttribute('lang', lang);
+    await page.reload();
+    await expect(page.locator('#language')).toHaveValue(lang);
+    await expect(page.locator('h1')).toContainText(heading);
+  });
+}
+
+test('DS-SMOKE-06 two image pages and navigation', async ({ page }) => {
+  await addImages(page, 2);
+  await expect(page.locator('#pages')).toHaveText('2 / 2');
+  await page.locator('#prev').click();
+  await expect(page.locator('#pages')).toHaveText('1 / 2');
+  await page.locator('#next').click();
+  await expect(page.locator('#pages')).toHaveText('2 / 2');
+});
+
+test('DS-SMOKE-07 draw, place, rotate, export and undo', async ({ page }) => {
+  await addImages(page);
+  await page.locator('#newSig').click();
+  await expect(page.locator('#modal')).toBeVisible();
+  const box = await page.locator('#sig').boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box.x + box.width * .2, box.y + box.height * .4);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .5, box.y + box.height * .6, { steps: 8 });
+  await page.mouse.move(box.x + box.width * .8, box.y + box.height * .4, { steps: 8 });
+  await page.mouse.up();
+  await page.locator('#saveSig').click();
+  await expect(page.locator('#modal')).not.toBeVisible();
+  await page.locator('#doc').click();
+  await expect(page.locator('#undo')).toBeEnabled();
+  await page.locator('#angleRight').click();
+  await expect(page.locator('#angleValue')).toHaveText('90°');
+  await page.locator('#toSave').click();
+  await page.locator('#export').click();
+  await expect(page.locator('#savePDF')).toBeEnabled();
+  const pdf = await page.locator('#out a').evaluate(async a => {
+    const r = await fetch(a.href);
+    const b = new Uint8Array(await r.arrayBuffer());
+    return { header: String.fromCharCode(...b.slice(0, 5)), size: b.length, filename: a.download };
+  });
+  expect(pdf.header).toBe('%PDF-');
+  expect(pdf.size).toBeGreaterThan(100);
+  expect(pdf.filename).toMatch(/\.pdf$/i);
+  await page.locator('[data-step="1"]').click();
+  await page.locator('#undo').click();
+  await expect(page.locator('#undo')).toBeDisabled();
+});
