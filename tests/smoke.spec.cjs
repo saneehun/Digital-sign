@@ -144,3 +144,50 @@ test('DS-IOS-03 cancelled share preserves downloadable PDF', async ({ page }) =>
   await expect(page.locator('#savePDF')).toBeDisabled();
   await expect(page.locator('#pdfDownloadLink')).toHaveCount(0);
 });
+
+async function simulateAndroid(page) {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (Linux; Android 15) Chrome Mobile' });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async () => { window.androidShareCalled = true; } });
+  });
+}
+test('DS-ANDROID-01 repeated direct downloads retain identical PDF bytes', async ({ page }) => {
+  await simulateAndroid(page);
+  await preparePDF(page);
+  const bytes = await page.locator('#pdfDownloadLink').evaluate(async a => Array.from(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
+  for (let i = 0; i < 2; i++) {
+    const event = page.waitForEvent('download');
+    await page.locator('#savePDF').click();
+    const d = await event;
+    expect(d.suggestedFilename()).toMatch(/\.pdf$/);
+    const stream = await d.createReadStream();
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    expect(Buffer.concat(chunks).equals(Buffer.from(bytes))).toBe(true);
+    await expect(page.locator('#savePDF')).toBeEnabled();
+  }
+  expect(await page.evaluate(() => window.androidShareCalled)).toBeUndefined();
+  await expect(page.locator('#status')).toContainText('Letöltések');
+});
+test('DS-ANDROID-02 portable filename normalization', async ({ page }) => {
+  await simulateAndroid(page);
+  const cases = [['../Árvíz:teszt?.PDF.pdf','_Árvíz_teszt_.pdf'],['CON.pdf','_CON.pdf'],['...','Alairt_dokumentum.pdf'],['x'.repeat(100),'x'.repeat(60)+'.pdf']];
+  for (const [input, expected] of cases) {
+    expect(await page.evaluate(v => pdfFilename(v), input)).toBe(expected);
+  }
+  await preparePDF(page);
+  await page.locator('#name').fill('Árvíz:teszt?.PDF.pdf');
+  await expect(page.locator('#savePDF')).toBeDisabled();
+  await page.locator('#export').click();
+  await expect(page.locator('#pdfDownloadLink')).toHaveAttribute('download','Árvíz_teszt_.pdf');
+});
+test('DS-ANDROID-03 download error leaves manual link available', async ({ page }) => {
+  await simulateAndroid(page);
+  await preparePDF(page);
+  await page.locator('#pdfDownloadLink').evaluate(a => { a.click = () => { throw new Error('simulated failure'); }; });
+  await page.locator('#savePDF').click();
+  await expect(page.locator('#status')).toContainText('nem indult el');
+  await expect(page.locator('#pdfDownloadLink')).toHaveAttribute('href', /^blob:/);
+  await expect(page.locator('#savePDF')).toBeEnabled();
+});
