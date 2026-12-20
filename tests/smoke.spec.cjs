@@ -249,3 +249,44 @@ test('DS-SHARE-04 rejected native share retains PDF and allows retry', async ({ 
   await expect(page.locator('#share')).toBeDisabled();
   await expect(page.locator('#shareHint')).toBeHidden();
 });
+
+test('DS-LOCALPDF-01 local PDF modules and worker import and export', async ({page})=>{
+  const external=[];
+  page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith('http://127.0.0.1:8000/'))external.push(r.url());});
+  const data=await page.evaluate(async()=>{
+    const lib=await loadPdfLib(), doc=await lib.PDFDocument.create();
+    doc.addPage([300,400]);return Array.from(await doc.save());
+  });
+  await page.locator('#pdfInput').setInputFiles({name:'local-test.pdf',mimeType:'application/pdf',buffer:Buffer.from(data)});
+  await expect(page.locator('#forward')).toBeEnabled();
+  await page.locator('#forward').click();
+  await page.locator('#addCheck').click();
+  await page.locator('#doc').click();
+  await page.locator('#toSave').click();
+  await page.locator('#export').click();
+  await expect(page.locator('#savePDF')).toBeEnabled();
+  const count=await page.locator('#pdfDownloadLink').evaluate(async a=>{
+    const lib=await loadPdfLib();return (await lib.PDFDocument.load(await (await fetch(a.href)).arrayBuffer())).getPageCount();
+  });
+  expect(count).toBe(1);
+  expect(external).toEqual([]);
+});
+test('DS-LOCALPDF-02 cached application imports and exports PDF offline',async({page,context})=>{
+  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
+  await expect.poll(()=>page.evaluate(()=>!!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  const data=await page.evaluate(async()=>{
+    const lib=await loadPdfLib(), doc=await lib.PDFDocument.create();
+    doc.addPage([300,400]);return Array.from(await doc.save());
+  });
+  await page.locator('#pdfInput').setInputFiles({name:'offline.pdf',mimeType:'application/pdf',buffer:Buffer.from(data)});
+  await expect(page.locator('#forward')).toBeEnabled();
+  await page.locator('#forward').click();
+  await page.locator('#addCheck').click();
+  await page.locator('#doc').click();
+  await page.locator('#toSave').click();
+  await page.locator('#export').click();
+  await expect(page.locator('#savePDF')).toBeEnabled();
+  await context.setOffline(false);
+});
