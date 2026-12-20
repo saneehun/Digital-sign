@@ -462,7 +462,9 @@ test('DS-RELEASE-03 oversized PDF rejected without replacing existing image docu
  await addImages(page);
  const before=await page.locator('#pages').textContent();
  await page.locator('[data-step="0"]').click();
+ page.once('dialog',dialog=>dialog.accept());
  await page.locator('#pdfInput').setInputFiles({name:'oversized.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(31*1024*1024)});
+ await expect(page.locator('#status')).toContainText('Legfeljebb 30 MB-os PDF');
  await expect(page.locator('#thumbs button')).toHaveCount(1);
  await page.locator('#forward').click();
  await expect(page.locator('#pages')).toHaveText(before);
