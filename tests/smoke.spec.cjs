@@ -191,3 +191,61 @@ test('DS-ANDROID-03 download error leaves manual link available', async ({ page 
   await expect(page.locator('#pdfDownloadLink')).toHaveAttribute('href', /^blob:/);
   await expect(page.locator('#savePDF')).toBeEnabled();
 });
+
+test('DS-SHARE-01 unsupported file share retains download and shows guidance', async ({ page }) => {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator,'share',{configurable:true,value:async()=>{throw Error('must not call')}});
+    Object.defineProperty(navigator,'canShare',{configurable:true,value:()=>false});
+  });
+  await preparePDF(page);
+  await expect(page.locator('#share')).toBeDisabled();
+  await expect(page.locator('#shareHint')).toBeVisible();
+  await expect(page.locator('#savePDF')).toBeEnabled();
+  await expect(page.locator('#pdfDownloadLink')).toHaveAttribute('href',/^blob:/);
+});
+test('DS-SHARE-02 Android native share sends identical PDF bytes', async ({ page }) => {
+  await simulateAndroid(page);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator,'share',{configurable:true,value:async d=>{
+      window.sharedResult={title:d.title,name:d.files[0].name,type:d.files[0].type,bytes:Array.from(new Uint8Array(await d.files[0].arrayBuffer()))};
+    }});
+  });
+  await preparePDF(page);
+  const bytes=await page.locator('#pdfDownloadLink').evaluate(async a=>Array.from(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
+  await page.locator('#share').click();
+  await expect(page.locator('#share')).toBeEnabled();
+  const result=await page.evaluate(()=>window.sharedResult);
+  expect(result.bytes).toEqual(bytes);
+  expect(result.type).toBe('application/pdf');
+  expect(result.title).toBe(result.name);
+});
+test('DS-SHARE-03 concurrent share blocked and cancellation recoverable', async ({ page }) => {
+  await simulateAndroid(page);
+  await page.evaluate(()=>{
+    window.shareCalls=0;
+    Object.defineProperty(navigator,'share',{configurable:true,value:()=>{window.shareCalls++;return new Promise((resolve,reject)=>{window.cancelShare=()=>reject(new DOMException('cancelled','AbortError'));});}});
+  });
+  await preparePDF(page);
+  await page.locator('#share').click();
+  await expect(page.locator('#share')).toBeDisabled();
+  await page.evaluate(()=>{sharePreparedPDF();document.getElementById('savePDF').click();});
+  expect(await page.evaluate(()=>window.shareCalls)).toBe(1);
+  await page.evaluate(()=>window.cancelShare());
+  await expect(page.locator('#share')).toBeEnabled();
+  await expect(page.locator('#status')).toContainText('megszakadt');
+  await expect(page.locator('#pdfDownloadLink')).toHaveAttribute('href',/^blob:/);
+});
+test('DS-SHARE-04 rejected native share retains PDF and allows retry', async ({ page }) => {
+  await simulateAndroid(page);
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,'share',{configurable:true,value:async()=>{throw new DOMException('blocked','NotAllowedError');}});
+  });
+  await preparePDF(page);
+  await page.locator('#share').click();
+  await expect(page.locator('#status')).toContainText('nem érhető el');
+  await expect(page.locator('#share')).toBeEnabled();
+  await expect(page.locator('#savePDF')).toBeEnabled();
+  await page.locator('#name').fill('changed');
+  await expect(page.locator('#share')).toBeDisabled();
+  await expect(page.locator('#shareHint')).toBeHidden();
+});
