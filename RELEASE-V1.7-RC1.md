@@ -1,0 +1,3 @@
+# Digital Sign V1.7 RC1 — DS.02.15
+
+Release candidate, not approved for production. Baseline DS.02.14: 27/27 passed, run 50619935289. RC1 adds three tests; results pending. Build with python3 setup-pdf.py; serve dist/ over HTTPS. Production main stays V1.6. Release blockers: isolated hosted staging, real iOS/Android and desktop tests, full localization review, baseline tag and independent backup, dependency/license/security review, manual approval. Unsaved documents are not persisted; export before closing. Browser storage may be evicted. Rollback requires a new worker version and compatible assets, not merely a Git ref. No claim of qualified signature or 80% coverage.

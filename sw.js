@@ -1,5 +1,5 @@
 const PREFIX='digitalis-alairo-scope:'+encodeURIComponent(new URL('./',self.location.href).pathname)+':';
-const CACHE=PREFIX+'v17-localpdf-3';
+const CACHE=PREFIX+'v17-rc1';
 const CORE=['./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./vendor-assets.json','./vendor-integrity.json'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   const c=await caches.open(CACHE);

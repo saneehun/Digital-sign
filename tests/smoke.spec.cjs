@@ -297,7 +297,7 @@ async function offlineReady(page){
 test('DS-OFFLINE-01 cache completeness and packaged SHA256 integrity',async({page})=>{
  await offlineReady(page);
  const result=await page.evaluate(async()=>{
-  const c=await caches.open(('digitalis-alairo-scope:'+encodeURIComponent(new URL('./',location.href).pathname)+':v17-localpdf-3'));
+  const c=await caches.open(('digitalis-alairo-scope:'+encodeURIComponent(new URL('./',location.href).pathname)+':v17-rc1'));
   const manifest=await (await c.match('./vendor-integrity.json')).json();
   const mismatches=[];
   for(const [path,hash] of Object.entries(manifest.sha256)){
@@ -314,7 +314,7 @@ test('DS-OFFLINE-01 cache completeness and packaged SHA256 integrity',async({pag
 });
 test('DS-OFFLINE-02 image import, edit, export and reconnect without caching documents',async({page,context})=>{
  await offlineReady(page);
- const keys=()=>page.evaluate(async()=>{const c=await caches.open(('digitalis-alairo-scope:'+encodeURIComponent(new URL('./',location.href).pathname)+':v17-localpdf-3'));return (await c.keys()).map(r=>r.url).sort();});
+ const keys=()=>page.evaluate(async()=>{const c=await caches.open(('digitalis-alairo-scope:'+encodeURIComponent(new URL('./',location.href).pathname)+':v17-rc1'));return (await c.keys()).map(r=>r.url).sort();});
  const before=await keys();
  await context.setOffline(true);
  await expect(page.locator('#offlineState')).toContainText('Nincs hálózati kapcsolat');
@@ -369,7 +369,7 @@ test('DS-OFFLINE-03 encrypted signature vault persists and unlocks offline',asyn
 });
 test('DS-OFFLINE-04 incomplete cache is not reported ready',async({page})=>{
  await offlineReady(page);
- await page.evaluate(async()=>{const c=await caches.open(('digitalis-alairo-scope:'+encodeURIComponent(new URL('./',location.href).pathname)+':v17-localpdf-3'));await c.delete('./vendor/pdf.worker.mjs');await checkOfflinePackage();});
+ await page.evaluate(async()=>{const c=await caches.open(('digitalis-alairo-scope:'+encodeURIComponent(new URL('./',location.href).pathname)+':v17-rc1'));await c.delete('./vendor/pdf.worker.mjs');await checkOfflinePackage();});
  await expect(page.locator('#installState')).toHaveAttribute('data-offline','incomplete');
 });
 
@@ -396,7 +396,7 @@ test('DS-UPDATE-03 failed worker installation preserves active offline package',
  await offlineReady(page);
  await preparePDF(page);
  try{
-  fs.writeFileSync(path,original.replace("v17-localpdf-3","v17-localpdf-broken").replace("fetch('./vendor-assets.json'","fetch('./missing-update-manifest.json'"));
+  fs.writeFileSync(path,original.replace("v17-rc1","v17-localpdf-broken").replace("fetch('./vendor-assets.json'","fetch('./missing-update-manifest.json'"));
   await page.locator('#checkUpdate').click();
   await expect(page.locator('#updateState')).toHaveAttribute('data-update','failed',{timeout:30000});
   await expect(page.locator('#savePDF')).toBeEnabled();
@@ -415,8 +415,8 @@ test('DS-UPDATE-04 real waiting worker preserves two open sessions until closed'
  await addImages(second);
  await page.evaluate(()=>localStorage.setItem('ds-update-test','preserved'));
  try{
-  fs.writeFileSync(hp,originalHtml.replaceAll('v17-localpdf-3','v17-localpdf-next'));
-  fs.writeFileSync(sp,original.replace('v17-localpdf-3','v17-localpdf-next'));
+  fs.writeFileSync(hp,originalHtml.replaceAll('v17-rc1','v17-localpdf-next'));
+  fs.writeFileSync(sp,original.replace('v17-rc1','v17-localpdf-next'));
   await page.locator('#checkUpdate').click();
   await expect(page.locator('#updateState')).toHaveAttribute('data-update','waiting',{timeout:30000});
   await expect(page.locator('#savePDF')).toBeEnabled();
@@ -433,9 +433,37 @@ test('DS-UPDATE-04 real waiting worker preserves two open sessions until closed'
   expect(await next.evaluate(()=>localStorage.getItem('ds-update-test'))).toBe('preserved');
   const keys=await next.evaluate(()=>caches.keys());
   expect(keys.some(k=>k.endsWith(':v17-localpdf-next'))).toBe(true);
-  expect(keys.some(k=>k.endsWith(':v17-localpdf-3'))).toBe(false);
+  expect(keys.some(k=>k.endsWith(':v17-rc1'))).toBe(false);
   await context.setOffline(true);
   await next.reload();
   await offlineReady(next);
  }finally{fs.writeFileSync(sp,original);fs.writeFileSync(hp,originalHtml);await context.setOffline(false);}
+});
+
+test('DS-RELEASE-01 release version and offline package agree',async({page})=>{
+ await offlineReady(page);
+ await expect(page).toHaveTitle(/V1\.7 RC1/);
+ await expect(page.locator('h1')).toContainText('V1.7 RC1');
+ expect(await page.evaluate(async()=> (await caches.keys()).some(k=>k.endsWith(':v17-rc1')))).toBe(true);
+});
+test('DS-RELEASE-02 authenticated vault rejects modified ciphertext',async({page})=>{
+ const result=await page.evaluate(async()=>{
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const key=await deriveVault('Synthetic-regression-pass',salt);
+  const items=[{name:'synthetic',kind:'Aláírás',png:'test'}];
+  const a=JSON.parse(await sealVault(key,salt,items)),b=JSON.parse(await sealVault(key,salt,items));
+  const bytes=un64(a.data);bytes[0]^=1;a.data=b64(bytes);
+  let rejected=false;try{await openVault(key,a);}catch{rejected=true;}
+  return {rejected,distinct:a.iv!==b.iv,roundtrip:JSON.stringify(await openVault(key,b))===JSON.stringify(items)};
+ });
+ expect(result).toEqual({rejected:true,distinct:true,roundtrip:true});
+});
+test('DS-RELEASE-03 oversized PDF rejected without replacing existing image document',async({page})=>{
+ await addImages(page);
+ const before=await page.locator('#pages').textContent();
+ await page.locator('[data-step="0"]').click();
+ await page.locator('#pdfInput').setInputFiles({name:'oversized.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(31*1024*1024)});
+ await expect(page.locator('#thumbs button')).toHaveCount(1);
+ await page.locator('#forward').click();
+ await expect(page.locator('#pages')).toHaveText(before);
 });
