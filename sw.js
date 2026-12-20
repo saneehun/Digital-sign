@@ -1,4 +1,5 @@
-const CACHE='digitalis-alairo-v17-localpdf-2';
+const PREFIX='digitalis-alairo-scope:'+encodeURIComponent(new URL('./',self.location.href).pathname)+':';
+const CACHE=PREFIX+'v17-localpdf-3';
 const CORE=['./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./vendor-assets.json','./vendor-integrity.json'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   const c=await caches.open(CACHE);
@@ -8,7 +9,7 @@ self.addEventListener('install',e=>e.waitUntil((async()=>{
   if(!Array.isArray(assets)||!assets.length||assets.some(p=>typeof p!=='string'||!/^vendor\/[a-zA-Z0-9_./-]+$/.test(p)||p.split('/').includes('..')))throw Error('Invalid asset manifest');
   await c.addAll([...CORE,...assets.map(p=>'./'+p)].map(p=>new Request(new URL(p,self.location.href),{cache:'reload'})));
 })()));
-self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('digitalis-alairo-')&&k!==CACHE)await caches.delete(k);await self.clients.claim();})()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith(PREFIX)&&k!==CACHE)await caches.delete(k);await self.clients.claim();})()));
 self.addEventListener('fetch',e=>{
   if(e.request.method!=='GET')return;
   const u=new URL(e.request.url),base=new URL('./',self.location.href);
