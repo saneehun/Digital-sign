@@ -290,3 +290,85 @@ test('DS-LOCALPDF-02 cached application imports and exports PDF offline',async({
   await expect(page.locator('#savePDF')).toBeEnabled();
   await context.setOffline(false);
 });
+
+async function offlineReady(page){
+ await expect(page.locator('#installState')).toHaveAttribute('data-offline','ready',{timeout:30000});
+}
+test('DS-OFFLINE-01 cache completeness and packaged SHA256 integrity',async({page})=>{
+ await offlineReady(page);
+ const result=await page.evaluate(async()=>{
+  const c=await caches.open('digitalis-alairo-v17-localpdf-2');
+  const manifest=await (await c.match('./vendor-integrity.json')).json();
+  const mismatches=[];
+  for(const [path,hash] of Object.entries(manifest.sha256)){
+   const r=await c.match('./'+path);
+   if(!r){mismatches.push(path);continue;}
+   const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await r.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
+   if(actual!==hash)mismatches.push(path);
+  }
+  return {count:Object.keys(manifest.sha256).length,mismatches,packages:manifest.packages.map(p=>p.name+'@'+p.version)};
+ });
+ expect(result.count).toBeGreaterThan(3);
+ expect(result.mismatches).toEqual([]);
+ expect(result.packages).toEqual(['pdf-lib@1.17.1','pdfjs-dist@4.10.38']);
+});
+test('DS-OFFLINE-02 image import, edit, export and reconnect without caching documents',async({page,context})=>{
+ await offlineReady(page);
+ const keys=()=>page.evaluate(async()=>{const c=await caches.open('digitalis-alairo-v17-localpdf-2');return (await c.keys()).map(r=>r.url).sort();});
+ const before=await keys();
+ await context.setOffline(true);
+ await expect(page.locator('#offlineState')).toContainText('Nincs hálózati kapcsolat');
+ await page.reload();
+ await preparePDF(page);
+ const event=page.waitForEvent('download');
+ await page.locator('#savePDF').click();
+ expect((await event).suggestedFilename()).toMatch(/\.pdf$/);
+ expect(await keys()).toEqual(before);
+ await context.setOffline(false);
+ await expect(page.locator('#offlineState')).toContainText('Hálózati kapcsolat elérhető');
+ await expect(page.locator('#savePDF')).toBeEnabled();
+});
+test('DS-OFFLINE-03 encrypted signature vault persists and unlocks offline',async({page,context})=>{
+ await offlineReady(page);
+ await context.setOffline(true);
+ await addImages(page);
+ await page.locator('#newSig').click();
+ const b=await page.locator('#sig').boundingBox();
+ await page.mouse.move(b.x+b.width*.2,b.y+b.height*.4);
+ await page.mouse.down();
+ await page.mouse.move(b.x+b.width*.7,b.y+b.height*.6,{steps:8});
+ await page.mouse.up();
+ await page.locator('#saveSig').click();
+ await page.locator('#doc').click();
+ await page.locator('details').filter({has:page.locator('#vaultOpen')}).locator('summary').click();
+ await page.locator('#vaultOpen').click();
+ await page.locator('#vaultPass').fill('Synthetic-pass-123');
+ await page.locator('#vaultUnlock').click();
+ await expect(page.locator('#vaultBody')).toBeVisible();
+ await page.locator('#vaultName').fill('Synthetic offline profile');
+ await page.locator('#vaultSaveSig').click();
+ await expect(page.locator('#vaultList')).toContainText('Synthetic offline profile');
+ const raw=await page.evaluate(()=>localStorage.getItem('digitalis-alairo-vault-v1'));
+ expect(raw).not.toContain('Synthetic offline profile');
+ expect(raw).not.toContain('Synthetic-pass-123');
+ expect(JSON.parse(raw)).toHaveProperty('data');
+ await page.reload();
+ await addImages(page);
+ await page.locator('details').filter({has:page.locator('#vaultOpen')}).locator('summary').click();
+ await page.locator('#vaultOpen').click();
+ await page.locator('#vaultPass').fill('Wrong-password-123');
+ await page.locator('#vaultUnlock').click();
+ await expect(page.locator('#vaultStatus')).toContainText('sikertelen');
+ await expect(page.locator('#vaultBody')).toBeHidden();
+ await page.locator('#vaultPass').fill('Synthetic-pass-123');
+ await page.locator('#vaultUnlock').click();
+ await expect(page.locator('#vaultList')).toContainText('Synthetic offline profile');
+ await page.locator('#vaultList button').first().click();
+ await page.locator('#doc').click();
+ await expect(page.locator('#undo')).toBeEnabled();
+});
+test('DS-OFFLINE-04 incomplete cache is not reported ready',async({page})=>{
+ await offlineReady(page);
+ await page.evaluate(async()=>{const c=await caches.open('digitalis-alairo-v17-localpdf-2');await c.delete('./vendor/pdf.worker.mjs');await checkOfflinePackage();});
+ await expect(page.locator('#installState')).toHaveAttribute('data-offline','incomplete');
+});

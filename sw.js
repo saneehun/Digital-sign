@@ -1,4 +1,4 @@
-const CACHE='digitalis-alairo-v17-localpdf-1';
+const CACHE='digitalis-alairo-v17-localpdf-2';
 const CORE=['./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./vendor-assets.json','./vendor-integrity.json'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   const c=await caches.open(CACHE);
